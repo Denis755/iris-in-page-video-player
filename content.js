@@ -1050,7 +1050,9 @@
   };
 
   // src/content/controls/menu.js
-  var SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  var SPEED_RANGE = { min: 0.25, max: 4, step: 0.05 };
+  var HOLD_SPEEDS = [1.5, 2, 2.5, 3, 3.5, 4];
+  var formatRate = (rate) => `${Number(rate.toFixed(2))}x`;
   var buildChipRow = (label, extra = []) => {
     const chips = el("div", { class: "chips" });
     const row = el("div", { class: "menu-row" }, [
@@ -1112,6 +1114,42 @@
         output.textContent = format(Number(input.value));
       }
     };
+  };
+  var buildDropdownRow = (label, options, getCurrent, onPick) => {
+    const current = el("span", { class: "font-select-name" });
+    const toggle = el("button", { class: "font-select", type: "button", "aria-expanded": "false" }, [
+      current,
+      el("span", { class: "font-select-chevron", "aria-hidden": "true" })
+    ]);
+    const list = el("div", { class: "font-options" });
+    const row = el("div", { class: "menu-row" }, [el("span", { class: "menu-label", text: label }), toggle, list]);
+    const setOpen = (isOpen) => {
+      list.classList.toggle("is-open", isOpen);
+      toggle.setAttribute("aria-expanded", String(isOpen));
+    };
+    const paint = () => {
+      const active = getCurrent();
+      const found = options.find((option) => option.id === active) ?? options[0];
+      current.textContent = found.label;
+      list.replaceChildren(...options.map((option) => {
+        const item = el("button", { class: "font-option", type: "button", "aria-pressed": String(option.id === found.id) }, [
+          el("span", { class: "font-option-name", text: option.label })
+        ]);
+        item.addEventListener("click", () => {
+          onPick(option.id);
+          setOpen(false);
+          paint();
+        });
+        return item;
+      }));
+    };
+    toggle.addEventListener("click", () => {
+      const isOpen = !list.classList.contains("is-open");
+      if (isOpen) paint();
+      setOpen(isOpen);
+    });
+    paint();
+    return { row, paint };
   };
   var buildToggleCell = (label, isOn, onToggle) => {
     const cell = el("button", { class: "menu-cell", type: "button" }, [
@@ -1198,16 +1236,20 @@
     seekSettings,
     onSeekSetting
   }) => {
-    const speedRow = buildChipRow("Speed");
-    const setSpeed = paintChips(
-      speedRow,
-      SPEEDS.map((rate) => ({ id: rate, label: `${rate}x` })),
+    const speedRow = buildSliderRow(
+      "Speed",
+      { ...SPEED_RANGE, value: video.playbackRate, format: formatRate },
       (rate) => {
         video.playbackRate = rate;
         onRate(rate);
       }
     );
-    setSpeed(video.playbackRate);
+    const holdRow = buildDropdownRow(
+      "Speed while holding",
+      HOLD_SPEEDS.map((rate) => ({ id: rate, label: formatRate(rate) })),
+      () => seekSettings.holdSpeed,
+      (rate) => onSeekSetting("holdSpeed", rate)
+    );
     const loadCell = buildActionCell("Load subtitle file (.srt .vtt .ass)", onPickFile);
     const nativeCell = buildToggleCell(
       "Native rendering",
@@ -1385,6 +1427,7 @@
       audioRow.row,
       audioLangRow.row,
       speedRow.row,
+      holdRow.row,
       skipRow.row,
       rateRow.row,
       subtitleRow.row,
@@ -1398,6 +1441,7 @@
       [audioRow.row, "av"],
       [audioLangRow.row, "av"],
       [speedRow.row, "av"],
+      [holdRow.row, "av"],
       [skipRow.row, "av"],
       [rateRow.row, "av"],
       [subtitleRow.row, "subs"],
@@ -1410,6 +1454,8 @@
     for (const row of [qualityRow.row, audioRow.row, subtitleRow.row]) row.dataset.list = "";
     root.dataset.view = "all";
     const refresh = () => {
+      speedRow.set(video.playbackRate);
+      holdRow.paint();
       paintSubtitles();
       paintFonts();
       subLangRow.paint();
@@ -4465,9 +4511,6 @@
 
   // src/content/ui.js
   var CHROME_IDLE_MS = 3e3;
-  var HOLD_RATE = 2;
-  var REWIND_SETTLE_MS = 90;
-  var REWIND_STALL_MS = 600;
   var TOAST_MS = 900;
   var HINT_MS = 2200;
   var SKIP_SECONDS = 10;
@@ -4505,7 +4548,6 @@
   var ICON = {
     exit: "M6 6l12 12M18 6L6 18",
     chevron: "M7 10l5 5 5-5",
-    palette: "M12 3c-5 0-9 3.7-9 8.4 0 4.9 4 8.6 8.7 8.6 1.4 0 2.1-.9 2.1-1.9 0-.6-.3-1-.6-1.4-.3-.4-.6-.8-.6-1.4 0-1 .8-1.8 1.8-1.8H16 c2.8 0 5-2.2 5-5C21 6.5 17 3 12 3z",
     settings: buildGearPath(),
     play: "M8 5 19 12 8 19z",
     fullscreen: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5",
@@ -4545,24 +4587,7 @@
     button.addEventListener("click", onClick);
     return button;
   };
-  var PAINTS = [
-    { x: 7.4, y: 11.6, colour: "#ff6b6b" },
-    { x: 9.4, y: 7.3, colour: "#ffd166" },
-    { x: 14.2, y: 6.9, colour: "#6ee7a8" },
-    { x: 17.4, y: 10.4, colour: "#6cb8ff" }
-  ];
-  var buildPaletteIcon = () => el("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, [
-    el("path", { d: ICON.palette }),
-    ...PAINTS.map(
-      ({ x, y, colour }) => el("circle", {
-        cx: String(x),
-        cy: String(y),
-        r: "1.5",
-        fill: colour,
-        stroke: "none"
-      })
-    )
-  ]);
+  var buildPaletteIcon = () => el("span", { class: "picture-icon", "aria-hidden": "true" });
   var buildSkipIcon = (seconds) => {
     const isForward = seconds > 0;
     const arc = isForward ? "M12 4.5A7.5 7.5 0 1 0 19.5 12" : "M12 4.5A7.5 7.5 0 1 1 4.5 12";
@@ -4827,41 +4852,12 @@
     const holdForward = () => {
       const previousRate = video.playbackRate;
       const wasPaused = video.paused;
-      video.playbackRate = HOLD_RATE;
+      video.playbackRate = settings.holdSpeed;
       if (wasPaused) video.play().catch(() => {
       });
       return () => {
         video.playbackRate = previousRate;
         if (wasPaused) video.pause();
-      };
-    };
-    const holdBack = () => {
-      const wasPlaying = !video.paused;
-      const origin = video.currentTime;
-      const startedAt = performance.now();
-      let timer = null;
-      let isHeld = true;
-      video.pause();
-      const step = () => {
-        timer = null;
-        if (!isHeld) return;
-        const elapsed = (performance.now() - startedAt) / 1e3;
-        seek(origin - elapsed * HOLD_RATE);
-        timer = setTimeout(step, REWIND_STALL_MS);
-      };
-      const handleSeeked = () => {
-        if (!isHeld) return;
-        if (timer !== null) clearTimeout(timer);
-        timer = setTimeout(step, REWIND_SETTLE_MS);
-      };
-      video.addEventListener("seeked", handleSeeked);
-      step();
-      return () => {
-        isHeld = false;
-        if (timer !== null) clearTimeout(timer);
-        video.removeEventListener("seeked", handleSeeked);
-        if (wasPlaying) video.play().catch(() => {
-        });
       };
     };
     const stopHold = () => {
@@ -4908,12 +4904,11 @@
           skip(seconds);
           skipFeedback.show(seconds, x, y);
         },
-        holdStart: ({ zone }) => {
+        holdStart: () => {
           if (isPanelOpen()) return;
           stopHold();
-          const isForward = zone === ZONE.HOLD_RIGHT;
-          releaseHold = isForward ? holdForward() : holdBack();
-          showToast(isForward ? "2x ▶▶" : "◀◀ 2x", null);
+          releaseHold = holdForward();
+          showToast(`${formatRate(settings.holdSpeed)} ▶▶`, null);
         },
         holdEnd: () => stopHold(),
         dragStart: ({ zone, x }) => {
@@ -4971,9 +4966,8 @@
       scrubDelta.textContent = `[${delta < 0 ? "-" : "+"}${padClock(Math.abs(delta))}]`;
     };
     const startScrub = () => {
-      scrub = { from: video.currentTime, target: video.currentTime, seekedAt: 0 };
+      scrub = { from: video.currentTime, target: video.currentTime, seekedAt: 0, isShown: false };
       paintScrub();
-      scrubHud.classList.add("is-visible");
     };
     const moveScrub = (dx) => {
       if (scrub === null) return;
@@ -4982,6 +4976,10 @@
       const steps = travel <= 0 ? 0 : Math.floor(travel / perCm * settings.scrubRate + 1e-9);
       const limit = Number.isFinite(video.duration) ? video.duration : Infinity;
       const target = Math.min(limit, Math.max(0, scrub.from + Math.sign(dx) * steps));
+      if (travel > 0 && !scrub.isShown) {
+        scrub.isShown = true;
+        scrubHud.classList.add("is-visible");
+      }
       if (target === scrub.target) return;
       scrub.target = target;
       paintScrub();
@@ -5129,7 +5127,7 @@
     );
     buttons.loop.setAttribute("aria-pressed", String(initialLoop));
     buttons.colour = buildButton(
-      "Colour",
+      "Picture",
       buildPaletteIcon(),
       () => {
         menu.close();
@@ -5141,8 +5139,7 @@
         colorPanel.toggle();
         buttons.colour.setAttribute("aria-pressed", String(colorPanel.isOpen()));
         setChromeVisible(true);
-      },
-      "round-button"
+      }
     );
     const sheetButtons = () => [buttons.colour, buttons.playlist, buttons.menu, buttons.audio, buttons.subs];
     const openSheet = (view, button) => {
@@ -5158,6 +5155,15 @@
     buttons.audio = buildButton("Audio and video", ICON.audio, () => openSheet("av", buttons.audio));
     buttons.subs = buildButton("Subtitles", ICON.subtitles, () => openSheet("subs", buttons.subs));
     const lockFloat = el("button", { class: "lock-float", type: "button", title: "Unlock controls" }, [buildIcon2(ICON.lockClosed)]);
+    let lockTimer = null;
+    const showLockFloat = () => {
+      lockFloat.classList.remove("is-faded");
+      if (lockTimer !== null) clearTimeout(lockTimer);
+      lockTimer = setTimeout(() => {
+        lockTimer = null;
+        if (isLocked) lockFloat.classList.add("is-faded");
+      }, CHROME_IDLE_MS);
+    };
     const setLocked = (value) => {
       if (value) closePanels();
       isLocked = value;
@@ -5166,11 +5172,21 @@
       lockFloat.classList.toggle("is-visible", value);
       recognizer.setEnabled(!value);
       setChromeVisible(!value);
+      if (value) {
+        showLockFloat();
+        return;
+      }
+      if (lockTimer !== null) clearTimeout(lockTimer);
+      lockTimer = null;
+      lockFloat.classList.remove("is-faded");
     };
     lockFloat.addEventListener("click", () => setLocked(false));
+    surface.addEventListener("pointerdown", () => {
+      if (isLocked) showLockFloat();
+    }, true);
     buttons.lock = buildButton("Lock controls", ICON.lockOpen, () => setLocked(true), "round-button");
     const leftGroup = el("div", { class: "group side-group" }, [buttons.lock, buttons.loop]);
-    const optionsGroup = el("div", { class: "group side-group is-end" }, [buttons.colour]);
+    const optionsGroup = el("div", { class: "group side-group is-end" });
     const playlistLabel = el("span", { class: "playlist-current" });
     buttons.playlist = el(
       "button",
@@ -5238,6 +5254,7 @@
       buttons.exit,
       el("div", { class: "title-block" }, [titleLine, metaLine]),
       buttons.playlist,
+      buttons.colour,
       buttons.audio,
       buttons.subs,
       buttons.menu,
@@ -5499,7 +5516,7 @@
   var player_default = ":host {\n  all: initial;\n  position: fixed;\n  inset: 0;\n  display: block;\n  pointer-events: none;\n  font:\n    500 15px/1.3 system-ui,\n    sans-serif;\n  color: #f4f1ff;\n  -webkit-tap-highlight-color: transparent;\n  -webkit-touch-callout: none;\n  user-select: none;\n\n  /* One curve for everything that moves: slow to leave, quick to arrive, the\n     way a sheet slides on a phone. */\n  --ease: cubic-bezier(0.32, 0.72, 0, 1);\n  --chrome-fade: 280ms;\n  --glass: rgba(20, 19, 26, 0.62);\n  --shadow-soft: 0 10px 34px rgba(0, 0, 0, 0.42);\n  --shadow-deep: 0 18px 52px rgba(0, 0, 0, 0.55);\n  --icon-shadow: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.65));\n\n  /* What the bottom panel is built from. Its height is worked out from these,\n     so the things that ride above it (subtitles, the skip button) can stand\n     clear of it without measuring anything. The lift keeps it off the strip\n     along the bottom where the Android home swipe lives. */\n  --panel-lift: 28px;\n  --bp-pad: 10px;\n  --row1: 36px;\n  --btn: clamp(36px, 11vw, 46px);\n  --play: clamp(48px, 14vw, 62px);\n  --bp-h: calc(var(--bp-pad) * 2 + var(--row1) + 17px + var(--play));\n  --top-h: 64px;\n  --top-stack: calc(max(10px, env(safe-area-inset-top)) + var(--top-h) + 10px);\n}\n\n/* A phone held sideways has little height to spare, so everything draws a\n   size smaller. */\n@media (max-height: 440px) {\n  :host {\n    --panel-lift: 18px;\n    --bp-pad: 8px;\n    --row1: 28px;\n    --btn: 38px;\n    --play: 46px;\n    --top-h: 56px;\n  }\n}\n\n.layer {\n  position: absolute;\n  inset: 0;\n}\n\n/* Night light: multiply keeps the warm tint off the controls above it. */\n.warm {\n  background: #ff8a1e;\n  mix-blend-mode: multiply;\n  opacity: 0;\n  transition: opacity 300ms ease;\n}\n\n.dim {\n  background: #000;\n  opacity: 0;\n  transition: opacity 200ms ease;\n}\n\n.chrome {\n  opacity: 1;\n  transition: opacity var(--chrome-fade) var(--ease);\n}\n\n.chrome[hidden] {\n  display: block;\n  opacity: 0;\n  pointer-events: none;\n}\n\n/* Each panel leaves in the direction it came from, so bringing the controls\n   back reads as one movement instead of a flash. */\n.top-panel,\n.bottom-stack {\n  transition:\n    transform 340ms var(--ease),\n    opacity 240ms var(--ease);\n}\n\n.chrome[hidden] .top-panel {\n  transform: translateY(-14px);\n}\n\n.chrome[hidden] .bottom-stack {\n  transform: translateY(18px);\n}\n\n/* Hidden controls must not swallow a tap meant for the picture underneath. */\n.chrome[hidden] * {\n  pointer-events: none !important;\n}\n\n/* The top panel says what is playing: the way out, the name, the facts. */\n.top-panel {\n  position: absolute;\n  top: max(10px, env(safe-area-inset-top));\n  left: max(10px, env(safe-area-inset-left));\n  right: max(10px, env(safe-area-inset-right));\n  box-sizing: border-box;\n  min-height: var(--top-h);\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  padding: 8px 14px 8px 8px;\n  border-radius: 16px;\n  background: rgba(58, 60, 68, 0.62);\n  box-shadow:\n    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),\n    var(--shadow-soft);\n  backdrop-filter: blur(24px) saturate(160%);\n  pointer-events: auto;\n}\n\n.title-block {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n  padding-left: 4px;\n}\n\n.title {\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n  font-size: 17px;\n  font-weight: 500;\n  line-height: 1.25;\n}\n\n.meta {\n  display: flex;\n  align-items: center;\n  gap: 7px;\n  min-width: 0;\n  font-size: 13px;\n  font-weight: 600;\n  color: rgba(244, 241, 255, 0.9);\n}\n\n.meta[hidden] {\n  display: none;\n}\n\n.tag {\n  flex: none;\n  padding: 2px 6px;\n  border-radius: 4px;\n  background: rgba(255, 255, 255, 0.82);\n  color: rgba(24, 24, 30, 0.78);\n  font-size: 11px;\n  font-weight: 700;\n  letter-spacing: 0.03em;\n  line-height: 1.3;\n}\n\n.meta-text {\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n\n/* The playlist sits next to the way out, where a thumb reaches it with the\n   phone held sideways: one quiet button that names where in the series the\n   film is, the way the site itself reads it — the season, then the episode. */\n.playlist-button {\n  display: flex;\n  align-items: center;\n  gap: 4px;\n  min-width: 0;\n  max-width: 38vw;\n  height: 32px;\n  padding: 0 8px 0 12px;\n  border: 0;\n  border-radius: 9px;\n  background: rgba(118, 118, 128, 0.32);\n  color: #fff;\n  font: inherit;\n  font-size: 13px;\n  font-weight: 500;\n  cursor: pointer;\n  transition:\n    background 200ms var(--ease),\n    transform 200ms var(--ease);\n}\n\n.playlist-button.is-empty {\n  display: none;\n}\n\n.playlist-button:active {\n  transform: scale(0.95);\n}\n\n.playlist-button[aria-pressed='true'] {\n  background: #636366;\n}\n\n.playlist-button svg {\n  width: 16px;\n  height: 16px;\n  flex: none;\n  fill: none;\n  stroke: rgba(235, 235, 245, 0.6);\n  stroke-width: 2.2;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n  transition: transform 260ms var(--ease);\n}\n\n.playlist-button[aria-pressed='true'] svg {\n  transform: rotate(180deg);\n}\n\n.playlist-current {\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n\n.button {\n  flex: none;\n  width: 40px;\n  height: 40px;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: rgba(255, 255, 255, 0.1);\n  color: #fff;\n  cursor: pointer;\n  transition:\n    transform 220ms var(--ease),\n    background 200ms var(--ease);\n}\n\n.button:active {\n  transform: scale(0.9);\n}\n\n.button svg {\n  width: 22px;\n  height: 22px;\n  display: block;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 1.9;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n\n/* Out of fullscreen there is a way back to it; in the small box the site gave\n   the video, the sheets and the way out step aside to make room. */\n.chrome:not([data-windowed]) .is-windowed-only,\n.chrome[data-compact] .is-full-only {\n  display: none;\n}\n\n/* In the small box only the transport stays: no name, no sheets, and the\n   panels shrink to fit the room that is left. */\n.chrome[data-compact] {\n  --bp-pad: 6px;\n  --row1: 22px;\n  --btn: 32px;\n  --play: 40px;\n}\n\n.chrome[data-compact] .top-panel {\n  min-height: 0;\n  justify-content: flex-end;\n  padding: 4px 6px;\n  background: none;\n  box-shadow: none;\n  backdrop-filter: none;\n}\n\n.chrome[data-compact] .title-block {\n  display: none;\n}\n\n.chrome[data-compact] .bottom-stack {\n  left: 6px;\n  right: 6px;\n  bottom: 6px;\n}\n\n.chrome[data-compact] .control-row {\n  justify-content: center;\n}\n\n.surface {\n  position: absolute;\n  inset: 0;\n  pointer-events: auto;\n  touch-action: none;\n}\n\n.seekbar {\n  pointer-events: none;\n}\n\n.seek-row {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  height: var(--row1);\n}\n\n.time {\n  flex: none;\n  min-width: 56px;\n  font-size: 14px;\n  font-weight: 500;\n  font-variant-numeric: tabular-nums;\n}\n\n.time:last-child {\n  text-align: right;\n}\n\n.seek-track {\n  position: relative;\n  flex: 1;\n  height: 8px;\n  border-radius: 999px;\n  background: rgba(255, 255, 255, 0.22);\n  overflow: hidden;\n}\n\n/* The opening, once recognised, in a colour of its own: where it is and how\n   long it runs, at a glance, before deciding whether to sit through it. */\n.seek-zones {\n  position: absolute;\n  inset: 0;\n  pointer-events: none;\n}\n\n.seek-zone {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  background: rgb(255 190 92 / 78%);\n}\n\n/* Chapter dividers sit inside the track, so the fill runs under them. */\n.seek-marks {\n  position: absolute;\n  inset: 0;\n  pointer-events: none;\n}\n\n.seek-mark {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  width: 3px;\n  margin-left: -1.5px;\n  background: rgba(10, 9, 14, 0.75);\n}\n\n/* The name of the section being played, above the bar and out of the way. */\n.chapter {\n  margin: 0 0 2px 68px;\n  font-size: 13px;\n  font-weight: 600;\n  letter-spacing: 0.01em;\n  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  display: none;\n  opacity: 0.92;\n}\n\n.chapter.is-visible {\n  display: block;\n}\n\n.seek-fill {\n  position: absolute;\n  inset: 0;\n  background: #fff;\n  transform-origin: left center;\n  transform: scaleX(0);\n}\n\n/* The handle rides the tip of the fill and grows while it is held. */\n.seek-thumb {\n  position: absolute;\n  top: 50%;\n  left: var(--progress);\n  width: 16px;\n  height: 16px;\n  margin: -8px 0 0 -8px;\n  border-radius: 50%;\n  background: #fff;\n  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);\n  pointer-events: none;\n  transition: transform 160ms var(--ease);\n}\n\n.seekbar.is-scrubbing .seek-thumb {\n  transform: scale(1.4);\n}\n\n.toast {\n  position: absolute;\n  top: 50%;\n  left: 50%;\n  transform: translate(-50%, -50%) scale(0.92);\n  padding: 10px 18px;\n  border-radius: 16px;\n  background: var(--glass);\n  box-shadow: var(--shadow-soft);\n  backdrop-filter: blur(18px);\n  font-size: 16px;\n  font-variant-numeric: tabular-nums;\n  opacity: 0;\n  pointer-events: none;\n  transition:\n    opacity 200ms var(--ease),\n    transform 260ms var(--ease);\n}\n\n.toast.is-visible {\n  opacity: 1;\n  transform: translate(-50%, -50%) scale(1);\n}\n\n/* Shown while a feed moves on to its next video. The picture has gone back to\n   the page by then, so without it the screen would be a black gap that looks\n   like the player has stalled. */\n.feed-loader {\n  position: absolute;\n  top: 50%;\n  left: 50%;\n  width: 36px;\n  height: 36px;\n  margin: -18px 0 0 -18px;\n  border: 3px solid rgba(244, 241, 255, 0.22);\n  border-top-color: #f4f1ff;\n  border-radius: 50%;\n  pointer-events: none;\n  animation: feed-spin 800ms linear infinite;\n}\n\n.feed-loader[hidden] {\n  display: none;\n}\n\n@keyframes feed-spin {\n  to {\n    transform: rotate(1turn);\n  }\n}\n\n/* The side that was double-tapped lights up as a half-moon reaching in from\n   its edge. It sits under the controls and never takes a touch: the taps that\n   keep a run going have to reach the surface beneath it. */\n.skip-feedback {\n  position: absolute;\n  top: 0;\n  bottom: 0;\n  width: 40%;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  overflow: hidden;\n  background: rgb(255 255 255 / 10%);\n  opacity: 0;\n  pointer-events: none;\n  transition: opacity 320ms var(--ease);\n}\n\n.skip-feedback.is-back {\n  left: 0;\n  border-radius: 0 50% 50% 0 / 0 50% 50% 0;\n}\n\n.skip-feedback.is-forward {\n  right: 0;\n  border-radius: 50% 0 0 50% / 50% 0 0 50%;\n}\n\n.skip-feedback.is-visible {\n  opacity: 1;\n  transition-duration: 120ms;\n}\n\n/* Fills the half-moon outwards from the finger, once per tap. */\n.skip-ripple {\n  position: absolute;\n  width: 80px;\n  height: 80px;\n  margin: -40px 0 0 -40px;\n  border-radius: 50%;\n  background: rgb(255 255 255 / 22%);\n  opacity: 0;\n  transform: scale(0);\n}\n\n.skip-ripple.is-rippling {\n  animation: skip-ripple 600ms var(--ease);\n}\n\n@keyframes skip-ripple {\n  from {\n    opacity: 1;\n    transform: scale(0);\n  }\n  to {\n    opacity: 0;\n    transform: scale(9);\n  }\n}\n\n.skip-content {\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  gap: 6px;\n  text-shadow: 0 1px 4px rgb(0 0 0 / 70%);\n}\n\n.skip-arrows {\n  display: flex;\n}\n\n/* Back runs right to left: the same arrows, turned round and lit in the\n   opposite order. */\n.is-back .skip-arrows {\n  flex-direction: row-reverse;\n}\n\n.is-back .skip-arrow {\n  transform: scaleX(-1);\n}\n\n.skip-arrow {\n  width: 18px;\n  height: 18px;\n  fill: #fff;\n  opacity: 0.3;\n  filter: var(--icon-shadow);\n}\n\n.is-visible .skip-arrow {\n  animation: skip-arrow 750ms linear infinite;\n}\n\n.is-visible .skip-arrow:nth-child(2) {\n  animation-delay: 150ms;\n}\n\n.is-visible .skip-arrow:nth-child(3) {\n  animation-delay: 300ms;\n}\n\n@keyframes skip-arrow {\n  0%,\n  60%,\n  100% {\n    opacity: 0.3;\n  }\n  25% {\n    opacity: 1;\n  }\n}\n\n.skip-label {\n  font-size: 13px;\n  font-weight: 600;\n  font-variant-numeric: tabular-nums;\n}\n\n/* Sits above the right end of the seek bar, where a thumb already is with\n   the phone on its side, and stays up with or without the controls. */\n.intro-skip {\n  position: absolute;\n  right: max(10px, env(safe-area-inset-right));\n  bottom: calc(var(--panel-lift) + var(--bp-h) + 12px);\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 11px 14px 11px 18px;\n  border: 0;\n  border-radius: 14px;\n  background: rgb(20 19 26 / 72%);\n  box-shadow: var(--shadow-soft);\n  backdrop-filter: blur(18px);\n  color: #fff;\n  font: inherit;\n  font-size: 15px;\n  font-weight: 600;\n  opacity: 0;\n  pointer-events: none;\n  transform: translateX(10px);\n  transition:\n    opacity 220ms var(--ease),\n    transform 280ms var(--ease);\n}\n\n.intro-skip[data-compact] {\n  bottom: 92px;\n}\n\n.intro-skip.is-visible {\n  opacity: 1;\n  pointer-events: auto;\n  transform: none;\n}\n\n.intro-skip:active {\n  transform: scale(0.95);\n}\n\n.intro-skip svg {\n  width: 18px;\n  height: 18px;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 2.2;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n\n/* Kept clear of the volume strip that runs down the right edge. */\n/* The dark material of the iOS sheets before Liquid Glass: a deep, slightly\n   see-through grey with a heavy blur and the colour behind pushed up through\n   it, a hairline rim to lift it off a dark scene, and a soft shadow. */\n.panel {\n  position: absolute;\n  top: var(--top-stack);\n  right: max(10px, env(safe-area-inset-right));\n  width: min(330px, 50vw);\n  padding: 10px 12px;\n  border-radius: 14px;\n  background: rgba(30, 30, 32, 0.72);\n  box-shadow:\n    inset 0 0 0 0.5px rgba(255, 255, 255, 0.12),\n    0 16px 48px rgba(0, 0, 0, 0.5);\n  backdrop-filter: blur(30px) saturate(180%);\n  display: none;\n  flex-direction: column;\n  gap: 6px;\n  pointer-events: auto;\n  transform-origin: top right;\n}\n\n.panel.is-open {\n  display: flex;\n  animation: panel-in 260ms var(--ease);\n}\n\n@keyframes panel-in {\n  from {\n    opacity: 0;\n    transform: translateY(-6px) scale(0.96);\n  }\n  to {\n    opacity: 1;\n    transform: none;\n  }\n}\n\n.step-row {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n\n.step-label {\n  flex: 1;\n  font-size: 13px;\n}\n\n.step-value {\n  flex: none;\n  width: 52px;\n  text-align: center;\n  font-size: 13px;\n  font-variant-numeric: tabular-nums;\n}\n\n.step-button {\n  flex: none;\n  width: 40px;\n  height: 40px;\n  padding: 0;\n  border: 0;\n  border-radius: 12px;\n  background: rgba(255, 255, 255, 0.12);\n  color: inherit;\n  font: inherit;\n  font-size: 20px;\n  line-height: 1;\n  cursor: pointer;\n  transition:\n    background 160ms var(--ease),\n    transform 200ms var(--ease);\n}\n\n.step-button:active {\n  background: rgba(236, 236, 242, 0.9);\n  color: #16151c;\n  transform: scale(0.94);\n}\n\n.step-button:disabled {\n  opacity: 0.3;\n}\n\n.step-reset {\n  align-self: flex-end;\n  margin-top: 2px;\n  padding: 8px 14px;\n  border: 0;\n  border-radius: 10px;\n  background: rgba(255, 255, 255, 0.14);\n  color: inherit;\n  font: inherit;\n  font-size: 13px;\n}\n\n/* Anchored under the button that opens it, not stretched across the film —\n   and narrow, a column of sections rather than a sheet of labels and chips. */\n.menu {\n  right: max(10px, env(safe-area-inset-right));\n  left: auto;\n  width: min(340px, 54vw);\n  padding: 12px 12px 14px;\n  /* The episode list hangs from the top panel and ends above the bottom one.\n   * Viewport units rather than percentages: the sheet's parent is a stretched\n   * box with no height of its own, against which a percentage means nothing. */\n  max-height: calc(\n    100vh - var(--top-stack) - var(--panel-lift) - var(--bp-h) - 24px\n  );\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  scrollbar-width: none;\n  gap: 14px;\n}\n\n/* A section is as tall as its segments, however many lines they take: the\n * quality ladder runs to nine rungs and wraps. */\n.menu-row {\n  display: flex;\n  flex-direction: column;\n  gap: 7px;\n}\n\n.menu-row.is-empty {\n  display: none;\n}\n\n/* The grouped-list heading: small, spaced capitals in the secondary grey. */\n.menu-label {\n  padding-left: 4px;\n  font-size: 12px;\n  font-weight: 500;\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  color: rgba(235, 235, 245, 0.6);\n}\n\n.menu-note {\n  padding: 6px 8px;\n  font-size: 13px;\n  color: rgba(235, 235, 245, 0.6);\n}\n\n/* A segmented control: one sunken track, the chosen segment raised out of it.\n   Segments share a line and grow to fill it, so a short ladder reads as one\n   control and a long one wraps without leaving a ragged edge. */\n.chips {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 2px;\n  padding: 2px;\n  border-radius: 9px;\n  background: rgba(118, 118, 128, 0.24);\n}\n\n.chip {\n  flex: 1 0 auto;\n  min-width: 48px;\n  height: 32px;\n  padding: 0 10px;\n  border: 0;\n  border-radius: 7px;\n  background: transparent;\n  color: #fff;\n  font: inherit;\n  font-size: 13px;\n  font-weight: 500;\n  white-space: nowrap;\n  cursor: pointer;\n  transition:\n    background 200ms var(--ease),\n    box-shadow 200ms var(--ease),\n    transform 200ms var(--ease);\n}\n\n.chip:active {\n  transform: scale(0.95);\n}\n\n.chip[aria-pressed='true'] {\n  background: #636366;\n  font-weight: 600;\n  box-shadow:\n    0 3px 8px rgba(0, 0, 0, 0.18),\n    0 3px 1px rgba(0, 0, 0, 0.06);\n}\n\n/* Inset grouped cells for the things that are actions or switches rather than\n   one choice out of many. */\n.menu-cells {\n  margin-top: 3px;\n  border-radius: 10px;\n  background: rgba(118, 118, 128, 0.18);\n  overflow: hidden;\n}\n\n.menu-cell {\n  position: relative;\n  display: flex;\n  align-items: center;\n  gap: 10px;\n  width: 100%;\n  min-height: 44px;\n  padding: 0 12px 0 14px;\n  border: 0;\n  background: transparent;\n  color: #fff;\n  font: inherit;\n  font-size: 14px;\n  text-align: left;\n  cursor: pointer;\n  transition: background 160ms var(--ease);\n}\n\n/* The separator starts where the text does, as it does in an iOS list. */\n.menu-cell + .menu-cell::before {\n  content: '';\n  position: absolute;\n  top: 0;\n  left: 14px;\n  right: 0;\n  height: 0.5px;\n  background: rgba(84, 84, 88, 0.65);\n}\n\n.menu-cell:active {\n  background: rgba(255, 255, 255, 0.08);\n}\n\n.menu-cell-label {\n  flex: 1;\n  min-width: 0;\n}\n\n.menu-cell-icon {\n  flex: none;\n  width: 16px;\n  height: 16px;\n  fill: none;\n  stroke: rgba(235, 235, 245, 0.3);\n  stroke-width: 2.4;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n\n/* The sheet hangs under the button that opens it, on the side of the way\n   out, rather than under the settings gear across the screen. */\n.playlist-panel {\n  left: max(10px, env(safe-area-inset-left));\n  right: auto;\n  transform-origin: top left;\n}\n\n.menu-cell.is-current {\n  font-weight: 600;\n}\n\n/* The tick of an iOS list, in the same green as the switch. */\n.menu-cell-check {\n  flex: none;\n  width: 18px;\n  height: 18px;\n  fill: none;\n  stroke: #34c759;\n  stroke-width: 2.6;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n\n/* The iOS switch: a pill that turns green, a white knob that slides across. */\n.switch {\n  position: relative;\n  flex: none;\n  width: 51px;\n  height: 31px;\n  border-radius: 999px;\n  background: rgba(120, 120, 128, 0.32);\n  transition: background 220ms var(--ease);\n}\n\n.switch::after {\n  content: '';\n  position: absolute;\n  top: 2px;\n  left: 2px;\n  width: 27px;\n  height: 27px;\n  border-radius: 50%;\n  background: #fff;\n  box-shadow:\n    0 3px 8px rgba(0, 0, 0, 0.15),\n    0 3px 1px rgba(0, 0, 0, 0.06);\n  transition: transform 260ms var(--ease);\n}\n\n.menu-cell[aria-checked='true'] .switch {\n  background: #34c759;\n}\n\n.menu-cell[aria-checked='true'] .switch::after {\n  transform: translateX(20px);\n}\n\n.file-picker {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  opacity: 0;\n  pointer-events: none;\n}\n\n/* Cues sit above the seek bar and are set with textContent, never parsed. */\n.cue {\n  position: absolute;\n  left: 8%;\n  right: 8%;\n  bottom: calc(var(--panel-lift) + var(--bp-h) + 14px + var(--cue-lift, 0) * 55%);\n  text-align: center;\n  font-size: 20px;\n  line-height: 1.35;\n  white-space: pre-line;\n  text-shadow:\n    0 2px 6px rgba(0, 0, 0, 0.95),\n    0 0 2px rgba(0, 0, 0, 0.9);\n  opacity: 0;\n  pointer-events: none;\n  transition:\n    opacity 180ms var(--ease),\n    bottom 220ms var(--ease);\n}\n\n.cue[data-dragging] {\n  transition: opacity 180ms var(--ease);\n}\n\n@media (orientation: landscape) {\n  .cue[data-bare]:not([data-compact]) {\n    bottom: calc(max(14px, env(safe-area-inset-bottom)) + var(--cue-lift, 0) * 55%);\n  }\n}\n\n.cue[data-compact] {\n  bottom: calc(12px + var(--cue-lift, 0) * 55%);\n}\n\n.cue-text {\n  display: inline-block;\n  max-width: 100%;\n  padding: 6px 14px;\n  pointer-events: none;\n  touch-action: none;\n  user-select: none;\n  -webkit-user-select: none;\n  -webkit-tap-highlight-color: transparent;\n  transition: transform 160ms var(--ease), opacity 160ms var(--ease);\n}\n\n.cue.is-visible .cue-text {\n  pointer-events: auto;\n}\n\n.cue-text.is-dragging {\n  transition: none;\n}\n\n.cue-text i,\n.cue-text em {\n  font-style: italic;\n}\n\n.cue-text b,\n.cue-text strong {\n  font-weight: 700;\n}\n\n.cue-text u {\n  text-decoration: underline;\n}\n\n.cue-text s {\n  text-decoration: line-through;\n}\n\n.cue.is-visible {\n  opacity: 1;\n}\n\n/* The bottom stack is one column: the sheets that the buttons open, then the\n   panel itself, so a sheet grows upwards from the button that opened it and\n   can never cover it. It shrinks the sheets, never the panel, when room runs\n   short. */\n.bottom-stack {\n  position: absolute;\n  left: max(10px, env(safe-area-inset-left));\n  right: max(10px, env(safe-area-inset-right));\n  bottom: max(var(--panel-lift), env(safe-area-inset-bottom));\n  max-height: calc(100% - var(--panel-lift) - 12px);\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  pointer-events: none;\n}\n\n.bottom-stack .panel {\n  position: relative;\n  top: auto;\n  right: auto;\n  flex: 0 1 auto;\n  min-height: 0;\n  align-self: flex-end;\n  width: min(340px, 100%);\n  transform-origin: bottom right;\n  /* A sheet that has been squeezed by a short screen scrolls instead of\n     letting its last row hang out over the panel below. */\n  overflow-y: auto;\n  overscroll-behavior: contain;\n  scrollbar-width: none;\n}\n\n/* With a sheet open the name is not wanted and, on a short screen, would sit\n   underneath it. */\n.chrome[data-sheet] .top-panel {\n  opacity: 0;\n  transform: translateY(-14px);\n  pointer-events: none !important;\n}\n\n/* The same sheets, a size smaller, so that on a phone held sideways the\n   colour panel fits without scrolling. */\n@media (max-height: 440px) {\n  .bottom-stack .panel:not(.menu) {\n    padding: 8px 10px;\n    gap: 4px;\n  }\n\n  .bottom-stack .step-button {\n    width: 34px;\n    height: 34px;\n    font-size: 18px;\n  }\n\n  .bottom-stack .step-reset {\n    padding: 6px 12px;\n  }\n}\n\n.bottom-stack .menu {\n  max-height: none;\n}\n\n.bottom-stack .panel.is-open {\n  animation-name: panel-in-up;\n}\n\n@keyframes panel-in-up {\n  from {\n    opacity: 0;\n    transform: translateY(8px) scale(0.96);\n  }\n  to {\n    opacity: 1;\n    transform: none;\n  }\n}\n\n/* Only its buttons take a touch. The bar and the clock are the film's to drag\n   through, so a finger that lands on them falls through to the picture's own\n   gesture surface, where the seek zone is. */\n.bottom-panel {\n  flex: none;\n  box-sizing: border-box;\n  padding: var(--bp-pad) 14px;\n  border-radius: 16px;\n  background: rgba(14, 14, 17, 0.9);\n  box-shadow:\n    inset 0 0 0 0.5px rgba(255, 255, 255, 0.1),\n    var(--shadow-deep);\n  backdrop-filter: blur(24px);\n  pointer-events: none;\n}\n\n.bottom-panel button {\n  pointer-events: auto;\n}\n\n/* Edge to edge, as the reference draws it, across the panel's padding. */\n.divider {\n  height: 1px;\n  margin: 8px -14px;\n  background: rgba(255, 255, 255, 0.12);\n}\n\n.control-row {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 12px;\n}\n\n.group {\n  display: flex;\n  align-items: center;\n  gap: clamp(6px, 1.8vw, 12px);\n}\n\n/* Dark discs with a hairline rim. A button that is switched on fills with the\n   colours of the pill that brought the player up. */\n.round-button {\n  flex: none;\n  box-sizing: border-box;\n  width: var(--btn);\n  height: var(--btn);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: rgba(0, 0, 0, 0.55);\n  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);\n  color: #fff;\n  cursor: pointer;\n  transition:\n    transform 220ms var(--ease),\n    background 200ms var(--ease),\n    box-shadow 200ms var(--ease);\n}\n\n.round-button:active {\n  transform: scale(0.9);\n}\n\n.round-button svg {\n  width: 56%;\n  height: 56%;\n  display: block;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 1.8;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n\n.round-button[aria-pressed='true'] {\n  background: linear-gradient(135deg, #592acb 0%, #0060df 100%);\n  box-shadow: 0 2px 10px rgba(89, 42, 203, 0.5);\n}\n\n.skip-button svg {\n  width: 66%;\n  height: 66%;\n  stroke-width: 1.7;\n}\n\n.skip-button text {\n  font-family: inherit;\n}\n\n/* The one light disc in the row. Pausing is this button and nothing else:\n   tapping the picture only brings the controls up or puts them away. */\n.play-button {\n  flex: none;\n  width: var(--play);\n  height: var(--play);\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: #ececf0;\n  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);\n  color: #17171c;\n  cursor: pointer;\n  transition: transform 220ms var(--ease);\n}\n\n.play-button:active {\n  transform: scale(0.92);\n}\n\n.play-button svg {\n  width: 46%;\n  height: 46%;\n  display: block;\n  fill: currentColor;\n  stroke: currentColor;\n  stroke-width: 2.4;\n  stroke-linejoin: round;\n  stroke-linecap: round;\n}\n\n.seek-area {\n  --progress: 0%;\n  position: relative;\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  align-items: center;\n}\n\n/* The scrub time rides the tip of the line rather than sitting in the middle. */\n.seek-time {\n  position: absolute;\n  bottom: calc(100% + 12px);\n  left: var(--progress);\n  transform: translateX(-50%) scale(0.94);\n  padding: 4px 10px;\n  border-radius: 10px;\n  background: rgba(20, 19, 26, 0.82);\n  box-shadow: var(--shadow-soft);\n  font-size: 14px;\n  font-variant-numeric: tabular-nums;\n  white-space: nowrap;\n  opacity: 0;\n  transition:\n    opacity 160ms var(--ease),\n    transform 220ms var(--ease);\n  pointer-events: none;\n}\n\n.seekbar.is-scrubbing .seek-time {\n  opacity: 1;\n  transform: translateX(-50%) scale(1);\n}\n\n@media (prefers-reduced-motion: reduce) {\n  .chrome,\n  .top-panel,\n  .bottom-stack,\n  .toast,\n  .cue,\n  .button,\n  .round-button,\n  .chip,\n  .playlist-button,\n  .step-button,\n  .play-button,\n  .seek-time,\n  .seek-thumb {\n    transition-duration: 1ms;\n  }\n\n  .skip-feedback,\n  .intro-skip {\n    transition-duration: 1ms;\n  }\n\n  .panel.is-open,\n  .feed-loader,\n  .skip-ripple.is-rippling,\n  .is-visible .skip-arrow {\n    animation: none;\n  }\n\n  .is-visible .skip-arrow {\n    opacity: 1;\n  }\n}\n";
   player_default += "\n:host {\n  --accent: #ff1a7a;\n  --accent-soft: #ff6ad5;\n  --sheet-bg: rgba(0, 0, 0, 0.92);\n  --panel-lift: 0px;\n  --bp-h: calc(26px + var(--row1) + 8px + var(--play) + 14px);\n  font-family: Roboto, system-ui, sans-serif;\n}\n\n.top-panel {\n  top: 0;\n  left: 0;\n  right: 0;\n  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 22px max(8px, env(safe-area-inset-left));\n  border-radius: 0;\n  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.8), rgba(0, 0, 0, 0));\n  box-shadow: none;\n  backdrop-filter: none;\n  gap: 4px;\n}\n\n.title {\n  font-size: 17px;\n  font-weight: 500;\n}\n\n.meta {\n  display: none !important;\n}\n\n.button {\n  width: 46px;\n  height: 46px;\n  background: transparent;\n}\n\n.button svg {\n  width: 26px;\n  height: 26px;\n  stroke-width: 2;\n}\n\n.button[aria-pressed='true'] {\n  color: var(--accent);\n}\n\n.button.is-filled svg {\n  fill: currentColor;\n  stroke: none;\n}\n\n.bottom-stack {\n  left: 0;\n  right: 0;\n  bottom: 0;\n  max-height: 100%;\n  gap: 0;\n}\n\n.bottom-panel {\n  padding: 26px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));\n  border-radius: 0;\n  background: linear-gradient(to top, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0));\n  box-shadow: none;\n  backdrop-filter: none;\n}\n\n.divider {\n  display: none;\n}\n\n.control-row {\n  margin-top: 8px;\n}\n\n.control-row .side-group {\n  flex: 1 1 0;\n}\n\n.control-row .side-group.is-end {\n  justify-content: flex-end;\n}\n\n.time {\n  min-width: 64px;\n  font-size: 15px;\n}\n\n.seek-track {\n  height: 3px;\n  border-radius: 2px;\n  background: rgba(255, 255, 255, 0.35);\n  overflow: visible;\n}\n\n.seek-fill {\n  background: var(--accent);\n}\n\n.seek-thumb {\n  width: 22px;\n  height: 22px;\n  margin: -11px 0 0 -11px;\n  background: var(--accent-soft);\n  box-shadow: none;\n}\n\n.round-button,\n.round-button[aria-pressed='true'] {\n  background: transparent;\n  box-shadow: none;\n}\n\n.round-button svg {\n  width: 64%;\n  height: 64%;\n  stroke-width: 2;\n}\n\n.round-button[aria-pressed='true'] {\n  color: var(--accent);\n}\n\n.play-button {\n  background: transparent;\n  box-shadow: none;\n  color: #fff;\n}\n\n.play-button svg {\n  width: 60%;\n  height: 60%;\n}\n\n.panel {\n  border-radius: 0;\n  background: var(--sheet-bg);\n  box-shadow: none;\n  backdrop-filter: none;\n}\n\n.bottom-stack .panel {\n  align-self: stretch;\n  width: 100%;\n  max-height: 72vh;\n  box-sizing: border-box;\n  border-radius: 18px 18px 0 0;\n  padding: 18px max(20px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));\n}\n\n@media (orientation: landscape) {\n  .bottom-stack .panel,\n  .bottom-stack .menu {\n    position: fixed;\n    top: 0;\n    right: 0;\n    bottom: 0;\n    left: auto;\n    width: min(46vw, 560px);\n    max-height: none;\n    border-radius: 0;\n    padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 24px 28px;\n    transform-origin: right center;\n  }\n\n  .bottom-stack .panel.is-open {\n    animation-name: sheet-in-right;\n  }\n\n  .chrome[data-sheet] .bottom-panel {\n    opacity: 0;\n    pointer-events: none !important;\n  }\n\n  .chrome[data-sheet] .bottom-panel button {\n    pointer-events: none !important;\n  }\n}\n\n@keyframes sheet-in-right {\n  from {\n    opacity: 0;\n    transform: translateX(28px);\n  }\n  to {\n    opacity: 1;\n    transform: none;\n  }\n}\n\n.menu {\n  gap: 22px;\n}\n\n.menu[data-view='av'] .menu-row:not([data-section='av']),\n.menu[data-view='subs'] .menu-row:not([data-section='subs']) {\n  display: none;\n}\n\n.menu-label {\n  padding-left: 0;\n  font-size: 21px;\n  font-weight: 700;\n  letter-spacing: 0;\n  text-transform: none;\n  color: #fff;\n}\n\n.menu-note {\n  padding: 4px 0;\n  font-size: 14px;\n}\n\n.chips {\n  gap: 8px;\n  padding: 0;\n  background: transparent;\n}\n\n.chip {\n  height: 38px;\n  border-radius: 19px;\n  background: rgba(255, 255, 255, 0.08);\n  font-size: 15px;\n}\n\n.chip[aria-pressed='true'] {\n  background: var(--accent);\n  box-shadow: none;\n}\n\n.menu-row[data-list] .chips {\n  flex-direction: column;\n  flex-wrap: nowrap;\n  gap: 0;\n}\n\n.menu-row[data-list] .chip {\n  display: flex;\n  align-items: center;\n  gap: 18px;\n  height: auto;\n  min-height: 50px;\n  padding: 6px 2px;\n  border-radius: 0;\n  background: transparent;\n  font-size: 17px;\n  font-weight: 400;\n  text-align: left;\n  white-space: normal;\n}\n\n.menu-row[data-list] .chip::before {\n  content: '';\n  flex: none;\n  box-sizing: border-box;\n  width: 22px;\n  height: 22px;\n  border-radius: 50%;\n  border: 2.5px solid #7d7f93;\n}\n\n.menu-row[data-list] .chip[aria-pressed='true'] {\n  background: transparent;\n  font-weight: 400;\n}\n\n.menu-row[data-list] .chip[aria-pressed='true']::before {\n  border-color: var(--accent);\n  background: radial-gradient(circle, var(--accent) 0 42%, transparent 47%);\n}\n\n.menu-cells {\n  margin-top: 6px;\n  border-top: 1px solid rgba(255, 255, 255, 0.14);\n  border-radius: 0;\n  background: transparent;\n}\n\n.menu-cell {\n  min-height: 52px;\n  padding: 0 2px;\n  font-size: 17px;\n}\n\n.menu-cell + .menu-cell::before {\n  display: none;\n}\n\n.switch {\n  box-sizing: border-box;\n  width: 22px;\n  height: 22px;\n  border-radius: 4px;\n  border: 2.5px solid #7d7f93;\n  background: transparent;\n}\n\n.switch::after {\n  top: 1px;\n  left: 5px;\n  width: 6px;\n  height: 11px;\n  border-radius: 0;\n  border: solid #fff;\n  border-width: 0 2.5px 2.5px 0;\n  background: none;\n  box-shadow: none;\n  opacity: 0;\n  transform: rotate(45deg);\n}\n\n.menu-cell[aria-checked='true'] .switch {\n  border-color: var(--accent);\n  background: var(--accent);\n}\n\n.menu-cell[aria-checked='true'] .switch::after {\n  opacity: 1;\n  transform: rotate(45deg);\n}\n\n.step-button {\n  border-radius: 50%;\n  background: rgba(255, 255, 255, 0.1);\n}\n\n.step-reset {\n  background: var(--accent);\n}\n\n.toast {\n  border-radius: 6px;\n  background: rgba(0, 0, 0, 0.75);\n  backdrop-filter: none;\n}\n\n.scrub-hud {\n  position: absolute;\n  top: 50%;\n  left: 50%;\n  transform: translate(-50%, -50%);\n  text-align: center;\n  font-variant-numeric: tabular-nums;\n  font-weight: 700;\n  line-height: 1.1;\n  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.9);\n  opacity: 0;\n  pointer-events: none;\n  transition: opacity 120ms var(--ease);\n}\n\n.scrub-hud.is-visible {\n  opacity: 1;\n}\n\n.scrub-time {\n  font-size: clamp(44px, 9vmin, 84px);\n}\n\n.scrub-delta {\n  font-size: clamp(30px, 6vmin, 56px);\n}\n";
   player_default += "\n.time-total {\n  padding: 8px 0 8px 8px;\n  border: 0;\n  background: transparent;\n  color: inherit;\n  font: inherit;\n  font-size: 15px;\n  text-align: right;\n  cursor: pointer;\n  pointer-events: auto;\n}\n\n.slider-line {\n  display: flex;\n  align-items: center;\n  gap: 14px;\n}\n\n.slider {\n  flex: 1;\n  min-width: 0;\n  height: 34px;\n  margin: 0;\n  background: transparent;\n  accent-color: var(--accent);\n  touch-action: none;\n  -webkit-appearance: none;\n  appearance: none;\n}\n\n.slider::-moz-range-track {\n  height: 3px;\n  border-radius: 2px;\n  background: rgba(255, 255, 255, 0.3);\n}\n\n.slider::-moz-range-progress {\n  height: 3px;\n  border-radius: 2px;\n  background: var(--accent);\n}\n\n.slider::-moz-range-thumb {\n  width: 22px;\n  height: 22px;\n  border: 0;\n  border-radius: 50%;\n  background: var(--accent);\n}\n\n.slider::-webkit-slider-runnable-track {\n  height: 3px;\n  border-radius: 2px;\n  background: rgba(255, 255, 255, 0.3);\n}\n\n.slider::-webkit-slider-thumb {\n  width: 22px;\n  height: 22px;\n  margin-top: -9.5px;\n  border-radius: 50%;\n  background: var(--accent);\n  -webkit-appearance: none;\n}\n\n.slider-value {\n  flex: none;\n  min-width: 70px;\n  text-align: right;\n  font-size: 17px;\n  font-variant-numeric: tabular-nums;\n}\n";
-  player_default += "\n.chrome[data-locked] {\n  display: none !important;\n}\n\n.intro-skip[data-locked] {\n  display: none !important;\n}\n\n.lock-float {\n  position: absolute;\n  left: max(14px, env(safe-area-inset-left));\n  bottom: max(12px, env(safe-area-inset-bottom));\n  width: var(--btn);\n  height: var(--btn);\n  display: none;\n  align-items: center;\n  justify-content: center;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: rgba(0, 0, 0, 0.45);\n  color: var(--accent);\n  cursor: pointer;\n  pointer-events: auto;\n}\n\n.lock-float.is-visible {\n  display: flex;\n}\n\n.lock-float svg {\n  width: 62%;\n  height: 62%;\n  display: block;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 2;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n";
+  player_default += "\n.chrome[data-locked] {\n  display: none !important;\n}\n\n.intro-skip[data-locked] {\n  display: none !important;\n}\n\n.lock-float {\n  position: absolute;\n  left: max(14px, env(safe-area-inset-left));\n  bottom: max(12px, env(safe-area-inset-bottom));\n  width: var(--btn);\n  height: var(--btn);\n  display: none;\n  align-items: center;\n  justify-content: center;\n  padding: 0;\n  border: 0;\n  border-radius: 50%;\n  background: transparent;\n  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.8));\n  transition: opacity 0.3s ease;\n  color: var(--accent);\n  cursor: pointer;\n  pointer-events: auto;\n}\n\n.lock-float.is-visible {\n  display: flex;\n}\n.lock-float.is-faded {\n  opacity: 0;\n  pointer-events: none;\n}\n.picture-icon {\n  width: 22px;\n  height: 22px;\n  display: block;\n  border-radius: 50%;\n  background: conic-gradient(from 0deg, #bdbdbd 0deg, #ffffff 58deg, #ffffff 60deg, #e2e2e2 60deg, #a8a8a8 150deg, #6e6e6e 240deg, #9a9a9a 240deg, #7c7c7c 300deg, #909090 330deg, #bdbdbd 360deg);\n  -webkit-mask: radial-gradient(closest-side, transparent 47%, #000 49%, #000 98%, transparent 100%);\n  mask: radial-gradient(closest-side, transparent 47%, #000 49%, #000 98%, transparent 100%);\n}\n\n.lock-float svg {\n  width: 62%;\n  height: 62%;\n  display: block;\n  fill: none;\n  stroke: currentColor;\n  stroke-width: 2;\n  stroke-linecap: round;\n  stroke-linejoin: round;\n}\n";
   player_default += "\n.font-select {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  width: 100%;\n  min-height: 50px;\n  padding: 0 4px;\n  border: 0;\n  border-bottom: 1px solid rgba(255, 255, 255, 0.2);\n  background: transparent;\n  color: #fff;\n  font-size: 19px;\n  text-align: left;\n  cursor: pointer;\n}\n\n.font-select-name {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n\n.font-select-chevron {\n  flex: none;\n  width: 0;\n  height: 0;\n  border-left: 6px solid transparent;\n  border-right: 6px solid transparent;\n  border-top: 7px solid #fff;\n  transition: transform 160ms var(--ease);\n}\n\n.font-select[aria-expanded='true'] .font-select-chevron {\n  transform: rotate(180deg);\n}\n\n.font-options {\n  display: none;\n  flex-direction: column;\n  margin-top: 6px;\n  border-radius: 10px;\n  background: rgba(255, 255, 255, 0.06);\n  overflow: hidden;\n}\n\n.font-options.is-open {\n  display: flex;\n}\n\n.font-option {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n  min-height: 48px;\n  padding: 0 14px;\n  border: 0;\n  background: transparent;\n  color: #fff;\n  font-size: 18px;\n  text-align: left;\n  cursor: pointer;\n}\n\n.font-option + .font-option {\n  border-top: 1px solid rgba(255, 255, 255, 0.08);\n}\n\n.font-option[aria-pressed='true'] {\n  color: var(--accent);\n}\n\n.font-option-name {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n}\n\n.font-option-tag {\n  flex: none;\n  font-family: Roboto, system-ui, sans-serif;\n  font-size: 12px;\n  color: rgba(235, 235, 245, 0.5);\n}\n\n.font-option-load {\n  color: rgba(235, 235, 245, 0.85);\n  font-family: Roboto, system-ui, sans-serif;\n  font-size: 16px;\n}\n";
   player_default += "\n.lang-summary {\n  flex: 1;\n  min-width: 0;\n  overflow: hidden;\n  white-space: nowrap;\n  text-overflow: ellipsis;\n  font-size: 17px;\n  text-decoration: underline;\n  text-underline-offset: 3px;\n}\n\n.lang-list {\n  display: flex;\n  flex-direction: column;\n  max-height: 50vh;\n  overflow-y: auto;\n  overscroll-behavior: contain;\n}\n\n.lang-item {\n  display: flex;\n  align-items: center;\n  gap: 16px;\n  min-height: 48px;\n  padding: 0 14px;\n  border: 0;\n  background: transparent;\n  color: #fff;\n  font: inherit;\n  font-size: 17px;\n  text-align: left;\n  cursor: pointer;\n}\n\n.lang-item + .lang-item {\n  border-top: 1px solid rgba(255, 255, 255, 0.06);\n}\n\n.lang-check {\n  position: relative;\n  flex: none;\n  box-sizing: border-box;\n  width: 22px;\n  height: 22px;\n  border-radius: 4px;\n  border: 2.5px solid #7d7f93;\n}\n\n.lang-item[aria-pressed='true'] .lang-check {\n  border-color: var(--accent);\n  background: var(--accent);\n}\n\n.lang-item[aria-pressed='true'] .lang-check::after {\n  content: '';\n  position: absolute;\n  left: 5px;\n  top: 1px;\n  width: 6px;\n  height: 11px;\n  border: solid #fff;\n  border-width: 0 2.5px 2.5px 0;\n  transform: rotate(45deg);\n}\n\n.lang-name {\n  flex: 1;\n  min-width: 0;\n}\n\n.lang-rank {\n  flex: none;\n  min-width: 22px;\n  height: 22px;\n  border-radius: 11px;\n  background: var(--accent);\n  color: #fff;\n  font-size: 13px;\n  font-weight: 700;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n}\n\n.lang-rank:empty {\n  display: none;\n}\n\n.lang-actions {\n  display: flex;\n  padding: 8px 14px 12px;\n  border-top: 1px solid rgba(255, 255, 255, 0.08);\n}\n\n.lang-clear {\n  padding: 6px 0;\n  border: 0;\n  background: transparent;\n  color: var(--accent);\n  font: inherit;\n  font-size: 15px;\n  font-weight: 600;\n  letter-spacing: 0.04em;\n  text-transform: uppercase;\n  cursor: pointer;\n}\n";
   player_default += "\n.chrome[data-sheet] ~ .intro-skip {\n  display: none !important;\n}\n";

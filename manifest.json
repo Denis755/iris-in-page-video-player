@@ -1,0 +1,52 @@
+{
+  "manifest_version": 2,
+  "name": "Iris — In-Page Video Player",
+  "version": "1.6.2",
+  "description": "Turns any web video into a full-screen touch player right inside the page: swipe to seek, double-tap skip, subtitle fonts and styles, dub and quality picker. Nothing is sent to other apps — the video keeps playing from the site.",
+  "author": "Denis755",
+  "homepage_url": "https://github.com/Denis755/iris-in-page-video-player",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "video2player-touch@denis755",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
+    }
+  },
+  "permissions": [
+    "storage",
+    "activeTab"
+  ],
+  "icons": {
+    "48": "icons/icon-48.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle",
+      "js": [
+        "content.js"
+      ]
+    }
+  ],
+  "browser_action": {
+    "default_title": "Iris",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "96": "icons/icon-96.png"
+    }
+  },
+  "short_name": "Iris"
+}

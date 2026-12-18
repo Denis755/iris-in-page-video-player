@@ -4654,6 +4654,7 @@
   var createOverlay = ({
     video,
     stage,
+    onExpectSwitch,
     shadow,
     layers,
     onExit,
@@ -5166,6 +5167,7 @@
         showToast(direction > 0 ? "No next video here" : "No previous video here", HINT_MS);
         return;
       }
+      onExpectSwitch?.();
       if (found.kind === "playlist") playlist.step(direction);
       else found.node.click();
       showToast(label, HINT_MS);
@@ -5263,7 +5265,14 @@
     };
     lockFloat.addEventListener("click", () => setLocked(false));
     surface.addEventListener("pointerdown", () => {
-      if (isLocked) showLockFloat();
+      if (!isLocked) return;
+      if (!lockFloat.classList.contains("is-faded")) {
+        if (lockTimer !== null) clearTimeout(lockTimer);
+        lockTimer = null;
+        lockFloat.classList.add("is-faded");
+        return;
+      }
+      showLockFloat();
     }, true);
     buttons.lock = buildButton("Lock controls", ICON.lockOpen, () => setLocked(true), "round-button");
     const leftGroup = el("div", { class: "group side-group" }, [buttons.lock]);
@@ -5745,6 +5754,32 @@
     };
     return { listen, later, cancel, dispose };
   };
+  var SWITCH_WINDOW_MS = 2e4;
+  var SWITCH_POLL_MS = 500;
+  var REOPEN_KEY = "iris-reopen";
+  var REOPEN_WINDOW_MS = 3e4;
+  var markReopen = () => {
+    try {
+      sessionStorage.setItem(REOPEN_KEY, String(Date.now()));
+    } catch {
+    }
+  };
+  var clearReopen = () => {
+    try {
+      sessionStorage.removeItem(REOPEN_KEY);
+    } catch {
+    }
+  };
+  var takeReopen = () => {
+    try {
+      const at = Number(sessionStorage.getItem(REOPEN_KEY));
+      sessionStorage.removeItem(REOPEN_KEY);
+      return Number.isFinite(at) && at > 0 && Date.now() - at < REOPEN_WINDOW_MS;
+    } catch {
+      return false;
+    }
+  };
+  var isLiveVideo = (video) => video.readyState > 0 || video.currentSrc !== "" || video.srcObject !== null;
   var watchForTeardown = (video, scope, onTornDown) => {
     let pending2 = null;
     const revive = () => {
@@ -5813,6 +5848,34 @@
     }, step: () => {
     }, fullscreen: () => {
     } };
+    let expectingUntil = 0;
+    const retired = /* @__PURE__ */ new WeakSet();
+    const isOutside = (node) => !stage.contains(node);
+    const pageVideos = () => Array.from(document.querySelectorAll("video")).filter((candidate) => isOutside(candidate) && !retired.has(candidate));
+    const replaceVideo = (next) => {
+      if (!isActive || isStepping || shown === null || shown.video === next || !next.isConnected || retired.has(next)) return;
+      retired.add(shown.video);
+      shown.release();
+      shown = show(next, { shouldPlay: true, isChromeShown: false });
+      expectingUntil = 0;
+      clearReopen();
+      scheduleRelayout();
+    };
+    const expectSwitch = () => {
+      expectingUntil = performance.now() + SWITCH_WINDOW_MS;
+      markReopen();
+      const known = new Set(pageVideos().filter(isLiveVideo));
+      const poll = () => {
+        if (!isActive || shown === null || performance.now() > expectingUntil) return;
+        const fresh = pageVideos().find((candidate) => candidate !== shown.video && isLiveVideo(candidate) && !known.has(candidate));
+        if (fresh !== void 0) {
+          replaceVideo(fresh);
+          return;
+        }
+        scope.later(poll, SWITCH_POLL_MS);
+      };
+      scope.later(poll, SWITCH_POLL_MS);
+    };
     const show = (video, { shouldPlay, isChromeShown }) => {
       const state = captureVideoState(video);
       const playerHost = findApiAncestor(video, PLAYER_API_MARKERS);
@@ -5847,7 +5910,32 @@
         attributeFilter: ["style", "width", "height"]
       });
       stage.prepend(video);
-      watchForTeardown(video, own, () => actions.exit());
+      watchForTeardown(video, own, () => {
+        const other = pageVideos().find((candidate) => candidate !== video && isLiveVideo(candidate));
+        if (other !== void 0) replaceVideo(other);
+        else actions.exit();
+      });
+      own.listen(video, "ended", expectSwitch);
+      const shouldAdopt = () => performance.now() < expectingUntil || !isLiveVideo(video);
+      const watchCandidate = (candidate) => {
+        if (candidate === video || !isOutside(candidate) || retired.has(candidate)) return;
+        const consider = () => {
+          if (shown !== null && shown.video === video && shouldAdopt()) replaceVideo(candidate);
+        };
+        own.listen(candidate, "loadedmetadata", consider);
+        own.listen(candidate, "playing", consider);
+        if (isLiveVideo(candidate)) consider();
+      };
+      const adoptions = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.tagName === "VIDEO") watchCandidate(node);
+            else for (const inner of node.querySelectorAll("video")) watchCandidate(inner);
+          }
+        }
+      });
+      adoptions.observe(document.documentElement, { childList: true, subtree: true });
       own.listen(video, "loadedmetadata", scheduleRelayout);
       own.listen(video, "resize", scheduleRelayout);
       overlay = createOverlay({
@@ -5855,7 +5943,11 @@
         stage,
         shadow: ui.shadow,
         layers,
-        onExit: () => actions.exit(),
+        onExit: () => {
+          clearReopen();
+          actions.exit();
+        },
+        onExpectSwitch: () => expectSwitch(),
         settings,
         onPersist,
         playerHost,
@@ -5869,6 +5961,7 @@
         });
       }, STALL_GRACE_MS);
       const release = () => {
+        adoptions.disconnect();
         own.dispose();
         if (styleGuard) styleGuard.disconnect();
         styleGuard = null;
@@ -6065,6 +6158,10 @@
     };
     const watcher = createVideoWatcher((primary) => {
       if (session) return;
+      if (primary && takeReopen()) {
+        badge.onActivate(primary);
+        return;
+      }
       if (primary) badge.show(primary);
       else badge.hide();
     });

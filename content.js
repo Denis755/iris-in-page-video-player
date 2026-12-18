@@ -3118,19 +3118,92 @@
     if (text.length <= 30) parts.push(text);
     return parts.join(" ");
   };
-  var findSiteStep = (direction, stage, video) => {
+  var OFF_CLASS = /(^|\s)(hidden|is-hidden|disabled|is-disabled|d-none)(\s|$)/i;
+  var isOffControl = (node) => {
+    if (node.disabled || node.closest("[hidden]") !== null) return true;
+    if (node.getAttribute("aria-disabled") === "true") return true;
+    if (OFF_CLASS.test(String(node.className?.baseVal ?? node.className ?? ""))) return true;
+    try {
+      return getComputedStyle(node).display === "none";
+    } catch {
+      return false;
+    }
+  };
+  var findStepNear = (start, direction, exclude = null, maxDepth = SITE_STEP_DEPTH) => {
     const pattern = direction > 0 ? SITE_NEXT : SITE_PREV;
-    let scope = VIDEO_ANCHORS.get(video)?.parentElement ?? null;
-    for (let depth = 0; scope !== null && scope !== document.documentElement && depth < SITE_STEP_DEPTH; depth++) {
+    let scope = start;
+    for (let depth = 0; scope !== null && scope !== document.documentElement && depth < maxDepth; depth++) {
       for (const node of scope.querySelectorAll(SITE_STEP_NODES)) {
-        if (stage.contains(node) || node.disabled || node.closest("[hidden]") !== null) continue;
-        if (node.getAttribute("aria-disabled") === "true") continue;
+        if (exclude !== null && exclude.contains(node)) continue;
+        if (isOffControl(node)) continue;
         const label = stepLabel(node);
         if (pattern.test(label) && !SITE_STEP_EXCLUDE.test(label)) return node;
       }
       scope = scope.parentElement;
     }
     return null;
+  };
+  var findSiteStep = (direction, stage, video) => findStepNear(VIDEO_ANCHORS.get(video)?.parentElement ?? null, direction, stage);
+
+  // src/content/framebridge.js
+  var BRIDGE_KEY = "irisStepBridge";
+  var FRAME_STEP_DEPTH = 7;
+  var PARENT_FRESH_MS = 3e3;
+  var parentSteps = { prev: false, next: false, at: 0 };
+  var isFramed = () => {
+    try {
+      return window.parent !== window;
+    } catch {
+      return false;
+    }
+  };
+  var askParent = (type, direction = 0) => {
+    if (!isFramed()) return;
+    try {
+      window.parent.postMessage({ [BRIDGE_KEY]: 1, type, direction }, "*");
+    } catch {
+    }
+  };
+  var parentCanStep = (direction) => performance.now() - parentSteps.at < PARENT_FRESH_MS && (direction > 0 ? parentSteps.next : parentSteps.prev);
+  var frameElementFor = (source) => Array.from(document.querySelectorAll("iframe, frame")).find((frame) => {
+    try {
+      return frame.contentWindow === source;
+    } catch {
+      return false;
+    }
+  }) ?? null;
+  var readBridgeMessage = (data) => {
+    try {
+      if (data === null || typeof data !== "object" || data[BRIDGE_KEY] !== 1) return null;
+      return { type: String(data.type), direction: Number(data.direction), prev: data.prev === true, next: data.next === true };
+    } catch {
+      return null;
+    }
+  };
+  var listenStepBridge = () => {
+    window.addEventListener("message", (event) => {
+      const message = readBridgeMessage(event.data);
+      if (message === null) return;
+      if (message.type === "state") {
+        if (event.source === window.parent) parentSteps = { prev: message.prev, next: message.next, at: performance.now() };
+        return;
+      }
+      const frame = frameElementFor(event.source);
+      if (frame === null) return;
+      const start = frame.parentElement;
+      if (message.type === "query") {
+        event.source.postMessage({
+          [BRIDGE_KEY]: 1,
+          type: "state",
+          prev: findStepNear(start, -1, null, FRAME_STEP_DEPTH) !== null,
+          next: findStepNear(start, 1, null, FRAME_STEP_DEPTH) !== null
+        }, "*");
+        return;
+      }
+      if (message.type === "press" && (message.direction === 1 || message.direction === -1)) {
+        findStepNear(start, message.direction, null, FRAME_STEP_DEPTH)?.click();
+      }
+    });
   };
   var findSiteSkip = (stage) => {
     const nodes = document.querySelectorAll('[class*="skip" i], button, [role="button"]');
@@ -5307,7 +5380,8 @@
     const findStep = (direction) => {
       if (playlist.canStep(direction)) return { kind: "playlist" };
       const node = findSiteStep(direction, stage, video);
-      return node === null ? null : { kind: "site", node };
+      if (node !== null) return { kind: "site", node };
+      return parentCanStep(direction) ? { kind: "parent" } : null;
     };
     const stepVideo = (direction) => {
       playlist.refresh();
@@ -5320,6 +5394,7 @@
       }
       onExpectSwitch?.();
       if (found.kind === "playlist") playlist.step(direction);
+      else if (found.kind === "parent") askParent("press", direction);
       else found.node.click();
       showToast(label, HINT_MS);
       setTimeout(() => playlistRef.refresh(), PLAYLIST_SETTLE_MS);
@@ -5333,6 +5408,7 @@
     buttons.prev = buildStepButton(-1);
     buttons.next = buildStepButton(1);
     const paintStepButtons = () => {
+      askParent("query");
       try {
         playlist.refresh();
         buttons.prev.toggleAttribute("data-off", findStep(-1) === null);
@@ -6263,7 +6339,8 @@
       stage,
       shadow: ui.shadow,
       layers,
-      isActive: () => isActive
+      isActive: () => isActive,
+      notify: (text) => shown?.notify(text)
     };
   };
 
@@ -6288,6 +6365,7 @@
   var isDocumentSupported = () => document.contentType === "text/html" && location.protocol !== "about:" && location.protocol !== "moz-extension:";
   var start = async () => {
     if (!isDocumentSupported()) return;
+    listenStepBridge();
     try {
       hookHlsPrototype();
     } catch (error) {
@@ -6328,7 +6406,10 @@
     const watcher = createVideoWatcher((primary) => {
       if (session) return;
       if (primary && takeReopen()) {
-        badge.onActivate(primary);
+        askParent("query");
+        badge.onActivate(primary).then(() => {
+          if (session && document.fullscreenElement === null) session.notify("Tap ⛶ for full screen");
+        });
         return;
       }
       if (primary) badge.show(primary);

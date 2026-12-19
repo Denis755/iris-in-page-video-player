@@ -1979,7 +1979,18 @@
       root: ".select[data-select]",
       head: ".select__item",
       items: ".select__drop-item",
-      isActive: (item) => item.classList.contains("active")
+      isActive: (item) => item.classList.contains("active"),
+      press: (group, item) => {
+        armSiteAutoplay();
+        const id = item.getAttribute("data-id");
+        const kind = /^(.*?)Type\d*$/.exec(group.root.getAttribute("data-select") ?? "")?.[1];
+        if (id === null || !kind) {
+          item.click();
+          return;
+        }
+        const twins = Array.from(document.querySelectorAll(`.select[data-select^="${CSS.escape(kind)}Type"] .select__drop-item`)).filter((node) => node.getAttribute("data-id") === id);
+        for (const node of twins.length > 0 ? twins : [item]) node.click();
+      }
     },
     {
       root: '[class*="dropdown_"]',
@@ -1988,6 +1999,13 @@
       isActive: (item) => /(^|\s)active_/.test(String(item.className))
     }
   ];
+  var armSiteAutoplay = () => {
+    try {
+      const page = pageWindow();
+      if (page !== null && typeof read(page, "autoplayNext") === "number") write(page, "autoplayNext", 1);
+    } catch {
+    }
+  };
   var EPISODIC_LABEL = /сезон|сери[яиі]|season|episode|эпизод|епізод/i;
   var labelOf = (node) => (node.textContent ?? "").trim().replace(/\s+/g, " ");
   var readDropdowns = () => {
@@ -2001,7 +2019,9 @@
         const activeIndex = items.findIndex(kind.isActive);
         const current = activeIndex === -1 ? labelOf(head) : labels[activeIndex];
         const isEpisodic = labels.every((label) => EPISODIC_LABEL.test(label));
-        groups.push({ head, items, labels, activeIndex, current, isEpisodic });
+        const twinKey = rootNode.matches(".select[data-select]") ? /^(.*?)Type\d*$/.exec(rootNode.getAttribute("data-select") ?? "")?.[1] ?? null : null;
+        if (twinKey !== null && groups.some((group) => group.twinKey === twinKey)) continue;
+        groups.push({ root: rootNode, kind, head, items, labels, activeIndex, current, isEpisodic, twinKey });
       }
     }
     return groups;
@@ -2009,6 +2029,10 @@
   var pressDropdown = (group, index) => {
     const item = group?.items[index];
     if (item === void 0) return false;
+    if (typeof group.kind.press === "function") {
+      group.kind.press(group, item);
+      return true;
+    }
     group.head.click();
     item.click();
     return true;

@@ -2058,6 +2058,38 @@
     };
   };
 
+  var SETTING_ACTIVE = /(^|\s)active_/;
+  var findSettingsList = (titlePattern) => {
+    for (const item of document.querySelectorAll('[class*="item_"]')) {
+      const title = item.querySelector(':scope > [class*="header_"] [class*="title_"]');
+      if (title === null || !titlePattern.test(labelOf(title))) continue;
+      const options = Array.from(item.querySelectorAll(':scope > [class*="submenu_"] li'));
+      if (options.length > 1) return options;
+    }
+    return null;
+  };
+  var createSettingsListQualityAdapter = () => {
+    if (findSettingsList(QUALITY_TITLE) === null) return null;
+    const options = () => (findSettingsList(QUALITY_TITLE) ?? []).map((node, index) => ({
+      id: String(index),
+      label: labelOf(node) || `Option ${index + 1}`,
+      node
+    }));
+    return {
+      name: "site settings",
+      hasAuto: false,
+      diagnose: () => `${options().length} in the site's settings`,
+      list: () => options().map(({ id, label }) => ({ id, label })),
+      current: () => options().find((option) => SETTING_ACTIVE.test(String(option.node.className)))?.id ?? null,
+      select: (id) => {
+        const option = options().find((entry) => entry.id === id);
+        if (option === void 0) return false;
+        option.node.click();
+        return true;
+      }
+    };
+  };
+
   // src/content/video/playlist.js
   var MAX_LEVELS = 8;
   var MIN_OPTIONS = 2;
@@ -2496,6 +2528,7 @@
   };
   var ADAPTERS = [
     createSiteMenuQualityAdapter,
+    createSettingsListQualityAdapter,
     createSourceAdapter,
     createYouTubeAdapter,
     createEngineAdapter

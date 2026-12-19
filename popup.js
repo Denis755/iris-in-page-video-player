@@ -169,7 +169,7 @@
     try {
       const state = await browser.tabs.sendMessage(tab.id, {
         type: "query-state"
-      });
+      }, { frameId: 0 });
       if (state?.videoCount > 0) {
         const plural = state.videoCount === 1 ? "video" : "videos";
         return `${state.videoCount} ${plural} detected on this page.`;

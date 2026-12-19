@@ -3212,15 +3212,79 @@
   var readBridgeMessage = (data) => {
     try {
       if (data === null || typeof data !== "object" || data[BRIDGE_KEY] !== 1) return null;
-      return { type: String(data.type), direction: Number(data.direction), prev: data.prev === true, next: data.next === true };
+      return {
+        type: String(data.type),
+        direction: Number(data.direction),
+        prev: data.prev === true,
+        next: data.next === true,
+        nonce: String(data.nonce ?? ""),
+        count: Math.max(0, Number(data.count) || 0),
+        wait: Math.max(0, Number(data.wait) || 0)
+      };
     } catch {
       return null;
     }
   };
+  var FRAME_COUNT_WAIT_MS = 700;
+  var FRAME_COUNT_MIN_WAIT_MS = 60;
+  var countOwnVideos = () => Array.from(collectVideos()).filter((video) => {
+    if (hasAdAncestor(video)) return false;
+    return isPlayable(video) || video.closest("[data-video2player-stage]") !== null;
+  }).length;
+  var countWithFrames = (wait) => new Promise((resolve) => {
+    let total = countOwnVideos();
+    const frames = Array.from(document.querySelectorAll("iframe, frame")).map((frame) => {
+      try {
+        return frame.contentWindow;
+      } catch {
+        return null;
+      }
+    }).filter((frame) => frame !== null);
+    if (frames.length === 0 || wait < FRAME_COUNT_MIN_WAIT_MS) {
+      resolve(total);
+      return;
+    }
+    const nonce = Math.random().toString(36).slice(2);
+    const pending = new Set(frames);
+    let timer = 0;
+    const finish = () => {
+      window.removeEventListener("message", handleReply);
+      clearTimeout(timer);
+      resolve(total);
+    };
+    const handleReply = (event) => {
+      const message = readBridgeMessage(event.data);
+      if (message === null || message.type !== "count-reply" || message.nonce !== nonce || !pending.has(event.source)) return;
+      pending.delete(event.source);
+      total += message.count;
+      if (pending.size === 0) finish();
+    };
+    window.addEventListener("message", handleReply);
+    timer = setTimeout(finish, wait);
+    for (const frame of frames) {
+      try {
+        frame.postMessage({ [BRIDGE_KEY]: 1, type: "count", nonce, wait: Math.floor(wait * 0.6) }, "*");
+      } catch {
+        pending.delete(frame);
+      }
+    }
+    if (pending.size === 0) finish();
+  });
   var listenStepBridge = () => {
     window.addEventListener("message", (event) => {
       const message = readBridgeMessage(event.data);
-      if (message === null) return;
+      if (message === null || message.type === "count-reply") return;
+      if (message.type === "count") {
+        if (event.source !== window.parent) return;
+        const source = event.source;
+        countWithFrames(message.wait).then((count) => {
+          try {
+            source.postMessage({ [BRIDGE_KEY]: 1, type: "count-reply", nonce: message.nonce, count }, "*");
+          } catch {
+          }
+        });
+        return;
+      }
       if (message.type === "state") {
         if (event.source === window.parent) parentSteps = { prev: message.prev, next: message.next, at: performance.now() };
         return;
@@ -6642,7 +6706,7 @@
     });
     browser.runtime.onMessage.addListener((message) => {
       if (message?.type !== "query-state") return false;
-      return Promise.resolve({ videoCount: watcher.getCount() });
+      return countWithFrames(FRAME_COUNT_WAIT_MS).then((videoCount) => ({ videoCount }));
     });
   };
   start().catch((error) => {

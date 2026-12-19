@@ -450,7 +450,11 @@
       start: start2,
       stop,
       getPrimary: () => primary,
-      getCount: () => playable.size
+      getCount: () => playable.size,
+      reset: () => {
+        primary = null;
+        if (isRunning) scheduleRescan();
+      }
     };
   };
 
@@ -6250,9 +6254,8 @@
       revive();
       pending2 = scope.later(() => {
         pending2 = null;
-        const hasSource = video.currentSrc !== "" || video.srcObject !== null;
         const isEmpty = video.networkState === NETWORK_EMPTY;
-        if (hasSource || video.readyState > 0 || !isEmpty) return;
+        if (video.readyState > 0 || !isEmpty) return;
         console.warn("Video2Player: the video was torn down, backing out");
         onTornDown();
       }, EMPTIED_GRACE_MS);
@@ -6604,7 +6607,9 @@
         // back on whichever video the player was showing last.
         onExit: (lastVideo) => {
           session = null;
-          badge.show(lastVideo);
+          if (lastVideo?.isConnected) badge.show(lastVideo);
+          else badge.hide();
+          watcher.reset();
         }
       });
       await session.enter();

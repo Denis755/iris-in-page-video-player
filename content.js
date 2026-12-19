@@ -4767,6 +4767,7 @@
     [ZONE.HOLD_RIGHT]: SKIP_SECONDS
   };
   var PLAYLIST_SETTLE_MS = 600;
+  var SWITCH_RESUME_MS = 1500;
   var CHAPTER_TRIES_MS = [1200, 4e3, 1e4];
   var SEEK_REACH_PX = 28;
   var IS_TOP_FRAME = window.top === window.self;
@@ -4945,7 +4946,9 @@
       select: (id) => {
         isAudioChosen = true;
         onExpectSwitch?.();
-        return audio.select(id);
+        const isDone = audio.select(id);
+        if (isDone) resumeAfterSwitch();
+        return isDone;
       }
     };
     const playlist = createPlaylist(video, playerHost);
@@ -5100,17 +5103,47 @@
           buttons.playlist.setAttribute("aria-pressed", "false");
         }
         onExpectSwitch?.();
-        playlist.select(level, option);
+        if (playlist.select(level, option)) resumeAfterSwitch();
         setChromeVisible(true);
         setTimeout(() => playlistRef.refresh(), PLAYLIST_SETTLE_MS);
       }
     });
     playlistRef.isOpen = playlistPanel.isOpen;
     playlistRef.close = playlistPanel.close;
-    const togglePlay = () => {
-      if (video.paused) video.play().catch(() => {
+    const ownPlayerjs = () => {
+      try {
+        const player = findEngines(video, playerHost).playerjs ?? null;
+        if (player === null) return null;
+        const id = call(player, "api", "id");
+        const anchor = VIDEO_ANCHORS.get(video);
+        const box = typeof id === "string" && id !== "" ? document.getElementById(id) : null;
+        return box !== null && anchor !== void 0 && box.contains(anchor) ? player : null;
+      } catch {
+        return null;
+      }
+    };
+    const playVideo = () => {
+      const player = ownPlayerjs();
+      if (player !== null) {
+        call(player, "api", "play");
+        return;
+      }
+      video.play().catch(() => {
       });
+    };
+    const pauseVideo = () => {
+      const player = ownPlayerjs();
+      if (player !== null) call(player, "api", "pause");
       else video.pause();
+    };
+    const resumeAfterSwitch = () => {
+      setTimeout(() => {
+        if (stage.contains(video) && video.paused) playVideo();
+      }, SWITCH_RESUME_MS);
+    };
+    const togglePlay = () => {
+      if (video.paused) playVideo();
+      else pauseVideo();
       setChromeVisible(true);
     };
     const skip = (seconds) => {
@@ -5121,11 +5154,10 @@
       const previousRate = video.playbackRate;
       const wasPaused = video.paused;
       video.playbackRate = settings.holdSpeed;
-      if (wasPaused) video.play().catch(() => {
-      });
+      if (wasPaused) playVideo();
       return () => {
         video.playbackRate = previousRate;
-        if (wasPaused) video.pause();
+        if (wasPaused) pauseVideo();
       };
     };
     const stopHold = () => {
@@ -5397,6 +5429,7 @@
       else if (found.kind === "parent") askParent("press", direction);
       else found.node.click();
       showToast(label, HINT_MS);
+      resumeAfterSwitch();
       setTimeout(() => playlistRef.refresh(), PLAYLIST_SETTLE_MS);
     };
     const buildStepButton = (direction) => buildButton(

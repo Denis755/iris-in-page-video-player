@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Iris — In-Page Video Player",
-  "version": "1.9.3",
+  "version": "1.9.4",
   "description": "Turns any web video into a full-screen touch player right inside the page: swipe to seek, double-tap skip, subtitle fonts and styles, dub and quality picker. Nothing is sent to other apps — the video keeps playing from the site.",
   "author": "Denis755",
   "homepage_url": "https://github.com/Denis755/iris-in-page-video-player",

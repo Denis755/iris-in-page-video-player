@@ -4777,6 +4777,9 @@
   };
   var PLAYLIST_SETTLE_MS = 600;
   var SWITCH_RESUME_MS = 1500;
+  var SITE_PLAY_SELECTOR = '[data-allplay="play"], [data-plyr="play"]';
+  var SITE_AD_PLAY_SELECTOR = '[data-allplay="play-ads"], [data-plyr="play-ads"]';
+  var SITE_PLAY_DEPTH = 5;
   var CHAPTER_TRIES_MS = [1200, 4e3, 1e4];
   var SEEK_REACH_PX = 28;
   var IS_TOP_FRAME = window.top === window.self;
@@ -5131,14 +5134,35 @@
         return null;
       }
     };
+    const findSiteControl = (selector) => {
+      let scope = VIDEO_ANCHORS.get(video)?.parentElement ?? null;
+      for (let depth = 0; scope !== null && scope !== document.documentElement && depth < SITE_PLAY_DEPTH; depth++) {
+        const found = Array.from(scope.querySelectorAll(selector)).find((node) => !stage.contains(node));
+        if (found !== void 0) return found;
+        scope = scope.parentElement;
+      }
+      return null;
+    };
+    const isSiteAdPlaying = () => Array.from(document.querySelectorAll("video")).some((candidate) => candidate !== video && !stage.contains(candidate) && !candidate.paused && isLikelyAd(candidate));
+    const hasSitePlay = () => findSiteControl(SITE_PLAY_SELECTOR) !== null;
     const playVideo = () => {
       const player = ownPlayerjs();
       if (player !== null) {
         call(player, "api", "play");
         return;
       }
-      video.play().catch(() => {
-      });
+      const adButton = findSiteControl(SITE_AD_PLAY_SELECTOR);
+      if (adButton !== null && !isOffControl(adButton)) {
+        adButton.click();
+        return;
+      }
+      const button = findSiteControl(SITE_PLAY_SELECTOR);
+      if (button === null) {
+        video.play().catch(() => {
+        });
+        return;
+      }
+      button.click();
     };
     const pauseVideo = () => {
       const player = ownPlayerjs();
@@ -5146,8 +5170,9 @@
       else video.pause();
     };
     const resumeAfterSwitch = () => {
+      if (ownPlayerjs() === null && !hasSitePlay()) return;
       setTimeout(() => {
-        if (stage.contains(video) && video.paused) playVideo();
+        if (stage.contains(video) && video.paused && !isSiteAdPlaying()) playVideo();
       }, SWITCH_RESUME_MS);
     };
     const togglePlay = () => {
@@ -5419,9 +5444,9 @@
       }
     };
     const findStep = (direction) => {
-      if (playlist.canStep(direction)) return { kind: "playlist" };
       const node = findSiteStep(direction, stage, video);
       if (node !== null) return { kind: "site", node };
+      if (playlist.canStep(direction)) return { kind: "playlist" };
       return parentCanStep(direction) ? { kind: "parent" } : null;
     };
     const stepVideo = (direction) => {

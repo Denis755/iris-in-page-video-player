@@ -2436,7 +2436,10 @@
       if (matchLabel(labels, call(instance, "api", "quality")) === id) {
         return true;
       }
-      call(instance, "api", "quality", id);
+      call(instance, "api", "quality", labels.indexOf(id));
+      if (matchLabel(listQualities(instance), call(instance, "api", "quality")) !== id) {
+        call(instance, "api", "quality", id);
+      }
       return true;
     }
   });

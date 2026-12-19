@@ -3126,7 +3126,7 @@
 
   // src/content/controls/siteskip.js
   var SITE_SKIP_POLL_MS = 600;
-  var SITE_SKIP_TEXT = /^(пропустить|skip)/i;
+  var SITE_SKIP_TEXT = /^(пропустить|пропустити|skip)/i;
   var SITE_SKIP_WORD = /пропуст|skip/i;
   var isShown = (node) => {
     let current = node;
@@ -3238,15 +3238,34 @@
       }
     });
   };
-  var findSiteSkip = (stage) => {
-    const nodes = document.querySelectorAll('[class*="skip" i], button, [role="button"]');
-    for (const node of nodes) {
-      if (stage.contains(node)) continue;
-      const label = (node.textContent ?? "").trim().replace(/\s+/g, " ");
-      if (label === "" || label.length > 40) continue;
-      const isSkip = SITE_SKIP_TEXT.test(label) || /skip/i.test(String(node.className)) && SITE_SKIP_WORD.test(label);
-      if (!isSkip || !isShown(node)) continue;
-      return { node, label };
+  var SITE_SKIP_IGNORE = /навигац|навігац|navigation|содержим|вміст|content|меню|menu/i;
+  var SITE_SKIP_DEPTH = 6;
+  var isOnScreen = (node) => {
+    const rect = node.getBoundingClientRect();
+    return rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;
+  };
+  var skipScopes = (video) => {
+    const scopes = [];
+    let scope = video ? VIDEO_ANCHORS.get(video)?.parentElement ?? null : null;
+    for (let depth = 0; scope !== null && scope !== document.documentElement && depth < SITE_SKIP_DEPTH; depth++) {
+      scopes.push(scope);
+      scope = scope.parentElement;
+    }
+    return scopes.length > 0 ? scopes : [document];
+  };
+  var findSiteSkip = (stage, video = null) => {
+    const seen = /* @__PURE__ */ new Set();
+    for (const scope of skipScopes(video)) {
+      for (const node of scope.querySelectorAll('[class*="skip" i], button, [role="button"]')) {
+        if (seen.has(node)) continue;
+        seen.add(node);
+        if (stage.contains(node)) continue;
+        const label = (node.textContent ?? "").trim().replace(/\s+/g, " ");
+        if (label === "" || label.length > 40 || SITE_SKIP_IGNORE.test(label)) continue;
+        const isSkip = SITE_SKIP_TEXT.test(label) || /skip/i.test(String(node.className)) && SITE_SKIP_WORD.test(label);
+        if (!isSkip || !isShown(node) || !isOnScreen(node)) continue;
+        return { node, label };
+      }
     }
     return null;
   };
@@ -5798,7 +5817,7 @@
       paintAdNotice();
       if (!chrome.hasAttribute("hidden")) paintStepButtons();
       try {
-        introSkip.setSite(findSiteSkip(stage));
+        introSkip.setSite(findSiteSkip(stage, video));
       } catch (error) {
         console.warn("Video2Player: could not look for the site's skip button", error);
       }
